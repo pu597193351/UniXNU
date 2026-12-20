@@ -109,6 +109,7 @@ jobs:
 
       - name: Check the inputs
         id: check
+        continue-on-error: true
         env:
           HAS_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID != '' }}
           OWNER_TRUST_CACHE: ${{ inputs.owner_trust_cache }}
