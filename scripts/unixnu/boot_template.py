@@ -166,11 +166,10 @@ def replace_loader(firmware, pe, identifier):
             raise Error('an unrelated firmware module changed')
     packed = bytearray(lzma.compress(bytes(rebuilt), format=lzma.FORMAT_ALONE,
                                     filters=[{'id': lzma.FILTER_LZMA1, 'dict_size': 1 << 24, 'lc': 3, 'lp': 0, 'pb': 2}]))
-    packed[5:13] = len(rebuilt).to_bytes(8, 'little')
     updated = bytearray(section[:24]) + packed
     put24(updated, 0, len(updated))
     file = bytearray(outer[:24]) + updated
-    put24(file, 20, len(file))
+    put24(file, 20, len(file)) 
     file_checksum(file)
     _, _, root = fv_files(firmware)
     if root[-1][0] != file_at or file_at + len(file) > len(firmware):
