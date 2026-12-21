@@ -220,7 +220,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: bash -euo pipefail -c "$PRE_BUILD"
 
-      -       - name: Build kernel
+      - name: Build kernel
         id: kernel
         env:
           GITHUB_TOKEN: ${{ github.token }}
