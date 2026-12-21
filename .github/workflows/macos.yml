@@ -220,16 +220,29 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: bash -euo pipefail -c "$PRE_BUILD"
 
-      - name: Build kernel
+      -       - name: Build kernel
         id: kernel
         env:
-          # prepare-xnu-source.py lists Apple sources through the GitHub API; anonymous calls from hosted runners hit
-          # the shared rate limit (HTTP 403).
           GITHUB_TOKEN: ${{ github.token }}
         run: ./unixnu build kernel
 
+      - name: Dump driver ABI derivation
+        if: always()
+        env:
+          WORK: ${{ steps.check.outputs.work }}
+        run: |
+          KC=$(find "$GITHUB_WORKSPACE/out" -name 'kernelcache.decompressed' | head -n1)
+          TREE=$(find "$GITHUB_WORKSPACE/out" -type d -name tree | head -n1)
+          echo "TREE=$TREE"
+          echo "KC=$KC"
+          cd "$TREE"
+          python3 scripts/build_ios27_drivers.py derive --kernelcache "$KC" 2>&1 | head -150
+          echo "===== build-report.json ====="
+          find "$WORK" -name 'build-report.json' -print -exec cat {} \;
+
       - name: Build userdata
         id: userdata
+
         if: contains(inputs.steps, 'userdata')
         run: |
           ./unixnu build userdata
