@@ -79,7 +79,7 @@ jobs:
   build:
     # Pinned: macos-latest moves between images (macos-15 had an Xcode whose clang rejects the warning options the
     # build passes with -Werror). macos-26 is arm64 and carries the Xcode 26 line the build is developed with.
-    runs-on: macos-26
+    runs-on: getmac-tahoe
     timeout-minutes: 360
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ inputs.xcode }}.app/Contents/Developer
@@ -228,21 +228,14 @@ jobs:
 
       - name: Dump driver ABI derivation
         if: always()
-        env:
-          WORK: ${{ steps.check.outputs.work }}
         run: |
-          KC=$(find "$GITHUB_WORKSPACE/out" -name 'kernelcache.decompressed' | head -n1)
-          TREE=$(find "$GITHUB_WORKSPACE/out" -type d -name tree | head -n1)
-          echo "TREE=$TREE"
-          echo "KC=$KC"
-          cd "$TREE"
-          python3 scripts/build_ios27_drivers.py derive --kernelcache "$KC" 2>&1 | head -150
           echo "===== build-report.json ====="
-          find "$WORK" -name 'build-report.json' -print -exec cat {} \;
+          find "$GITHUB_WORKSPACE/out" -name 'build-report.json' -print -exec sh -c 'echo "--- $1 ---"; cat "$1"' _ {} \;
+          echo "===== archive-06 log tail ====="
+          find "$GITHUB_WORKSPACE/out" -name 'archive-06-build_ios27_drivers.log' -exec tail -40 {} \;
 
       - name: Build userdata
         id: userdata
-
         if: contains(inputs.steps, 'userdata')
         run: |
           ./unixnu build userdata
