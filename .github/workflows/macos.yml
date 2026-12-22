@@ -6,15 +6,15 @@ on:
       device_repository:
         description: Device repository as owner/name
         required: true
-        default: UniXNU/UniXNU-sheng
+        default: FoXLinne/UniXNU_marble
       device_ref:
         description: Device repository ref
         required: true
-        default: main
+        default: port/ios27.2-marble
       defconfig:
         description: Defconfig name (configs/ of the device repository)
         required: true
-        default: sheng_macos_defconfig
+        default: marble_ios27_defconfig
       steps:
         description: Steps to build (nothing is uploaded except text logs; userdata needs about 16 GB of disk)
         type: choice
@@ -213,12 +213,16 @@ jobs:
           fi
 
       - name: Run pre-build steps
-        if: inputs.pre_build != ''
         env:
-          PRE_BUILD: ${{ inputs.pre_build }}
           DEVICE_DIR: ${{ github.workspace }}/device
           GITHUB_TOKEN: ${{ github.token }}
-        run: bash -euo pipefail -c "$PRE_BUILD"
+          EXTRA_PRE_BUILD: ${{ inputs.pre_build }}
+        run: |
+          set -euo pipefail
+          ./unixnu defconfig marble_ios27_defconfig && printf '\n["kernel"."embedded_components"]\n"AppleKeyStoreState" = "build_ios27_drivers.py"\n"RamBlock" = "build_ios27_drivers.py"\n"SoftwareAES" = "build_ios27_drivers.py"\n' >> "$DEVICE_DIR/board.toml" && mkdir -p "$DEVICE_DIR/ios27/sources/ArmCpu" && curl -fsSL "https://raw.githubusercontent.com/UniXNU/ArmCpu/13a27d44b1693cfe9073af6ab6264f8a307eccf7/ArmCpuSleep.h" -o "$DEVICE_DIR/ios27/sources/ArmCpu/ArmCpuSleep.h" && sed '/sheng-wifi-association-event\.patch/d' "$DEVICE_DIR/patches/ios27-upstream-sheng/series" > /tmp/s1.tmp && mv /tmp/s1.tmp "$DEVICE_DIR/patches/ios27-upstream-sheng/series" && sed '/bootstrap-8g-capacity\.patch/d' "$DEVICE_DIR/patches/ios27-performance/series" > /tmp/s2.tmp && mv /tmp/s2.tmp "$DEVICE_DIR/patches/ios27-performance/series" && mkdir -p "$GITHUB_WORKSPACE/out/marble/ios-27.2-24B119/marble_ios27/tree/records" && cp -R "$DEVICE_DIR/records/ios27-24B119" "$GITHUB_WORKSPACE/out/marble/ios-27.2-24B119/marble_ios27/tree/records/" && sed 's/import_xnuprelink()/import_xnuprelink(ROOT)/g' "$DEVICE_DIR/scripts/build_ios27_drivers.py" > /tmp/b27.py && mv /tmp/b27.py "$DEVICE_DIR/scripts/build_ios27_drivers.py" && ./unixnu ipsw fetch KernelCache && mkdir -p "$GITHUB_WORKSPACE/out/marble/ios-27.2-24B119/outputs/UniXNU_marble/ios27_24B119/ipsw/24B119" && rm -f "$GITHUB_WORKSPACE/out/marble/ios-27.2-24B119/outputs/UniXNU_marble/ios27_24B119/ipsw/24B119/kernelcache.decompressed" && ln -s "$GITHUB_WORKSPACE/out/ipsw/24B119/kernelcache.decompressed" "$GITHUB_WORKSPACE/out/marble/ios-27.2-24B119/outputs/UniXNU_marble/ios27_24B119/ipsw/24B119/kernelcache.decompressed" && mkdir -p "$GITHUB_WORKSPACE/out/marble/ios-27.2-24B119/marble_ios27/tree/profiles" && cp -R "$DEVICE_DIR/profiles/." "$GITHUB_WORKSPACE/out/marble/ios-27.2-24B119/marble_ios27/tree/profiles/" && mkdir -p "$GITHUB_WORKSPACE/out/marble/ios-27.2-24B119/marble_ios27/tree/ios27/sources" && cp -R "$DEVICE_DIR/ios27/sources/QcaBluetooth" "$GITHUB_WORKSPACE/out/marble/ios-27.2-24B119/marble_ios27/tree/ios27/sources/" && B27REF="$GITHUB_WORKSPACE/out/marble/ios-27.2-24B119/outputs/UniXNU_marble/ios27_24B119/references" && mkdir -p "$B27REF" && git clone -q --depth 1 https://github.com/apple-oss-distributions/IOHIDFamily.git "$B27REF/IOHIDFamily" && git -C "$B27REF/IOHIDFamily" fetch -q --depth 1 origin e31e90a24c27ad6cbe981650d12a1a4124065b03 && git -C "$B27REF/IOHIDFamily" checkout -q FETCH_HEAD && git clone -q --depth 1 https://github.com/apple-oss-distributions/IOStorageFamily.git "$B27REF/IOStorageFamily" && git -C "$B27REF/IOStorageFamily" fetch -q --depth 1 origin 7edb88fbae296fb7c8ce2f64e115e116e566d51c && git -C "$B27REF/IOStorageFamily" checkout -q FETCH_HEAD && mkdir -p "$GITHUB_WORKSPACE/out/marble/ios-27.2-24B119/outputs/UniXNU_marble/ios27_24B119" && ln -sfn "$GITHUB_WORKSPACE/out/marble/ios-27.2-24B119/marble_ios27/tree" "$GITHUB_WORKSPACE/out/marble/ios-27.2-24B119/outputs/UniXNU_marble/ios27_24B119/tree" && B27FW="$GITHUB_WORKSPACE/out/marble/ios-27.2-24B119/marble_ios27/UniXNU/.cache/firmware/marble" && mkdir -p "$B27FW" && curl -fsSL "https://raw.githubusercontent.com/Seeker0472/liuqin-firmware-assets-OS2/main/assets/firmware/lib/firmware/qcom/sm8475/liuqin/adsp.mbn" -o "$B27FW/adsp2.mbn" && curl -fsSL "https://raw.githubusercontent.com/adithya2306/proprietary_vendor_xiaomi_marble/topaz/proprietary/vendor/firmware/a730_zap.mbn" -o "$B27FW/a730_zap.mbn" && curl -fsSL "https://raw.githubusercontent.com/adithya2306/proprietary_vendor_xiaomi_marble/topaz/proprietary/vendor/firmware/gmu_gen70000.bin" -o "$B27FW/gmu_gen70000.bin" && curl -fsSL "https://raw.githubusercontent.com/dianqk/firmware-lenovo-asphalt/main/lenovo/tb320fc/firmware/a730_sqe.fw" -o "$B27FW/a730_sqe.fw" && cp -R "$DEVICE_DIR/package/." "$GITHUB_WORKSPACE/package/"
+          if [ -n "$EXTRA_PRE_BUILD" ]; then
+            bash -euo pipefail -c "$EXTRA_PRE_BUILD"
+          fi
 
       - name: Build kernel
         id: kernel
