@@ -16,7 +16,7 @@ jobs:
       - run:
           name: Install host tools
           command: |
-          brew install llvm lld mtools dtc cmake ninja pkgconf bison rustup zstd openssl@3 ipsw unifdef
+            brew install llvm lld mtools dtc cmake ninja pkgconf bison rustup zstd openssl@3 ipsw unifdef
       - run:
           name: Build marble iOS27 kernel
           no_output_timeout: 360m
