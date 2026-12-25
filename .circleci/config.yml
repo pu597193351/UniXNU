@@ -8,7 +8,6 @@ jobs:
       xcode: "26.6"
     resource_class: m4pro.medium
     environment:
-      HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
       HOMEBREW_NO_ENV_HINTS: 1
     steps:
@@ -16,7 +15,8 @@ jobs:
       - run:
           name: Install host tools
           command: |
-            brew install llvm lld mtools dtc cmake ninja pkgconf bison rustup zstd openssl@3 ipsw unifdef
+            brew update
+            brew install llvm lld mtools dtc cmake ninja pkgconf bison zstd openssl@3 ipsw unifdef
       - run:
           name: Build marble iOS27 kernel
           no_output_timeout: 360m
@@ -35,7 +35,7 @@ jobs:
             uname -m
             xcodebuild -version
             [ -d "$DEVELOPER_DIR" ] || { echo "Xcode 26.6 not found"; ls -d /Applications/Xcode*.app; exit 1; }
-            export PATH="$(brew --prefix unifdef)/bin:$(brew --prefix rustup)/bin:$PATH"
+            export PATH="$(brew --prefix unifdef)/bin:$PATH"
 
             echo "===== CHECKOUT SOURCES ====="
             git -C "$GITHUB_WORKSPACE" submodule update --init --recursive --depth 1
