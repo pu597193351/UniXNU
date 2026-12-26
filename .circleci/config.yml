@@ -16,7 +16,12 @@ jobs:
           name: Install host tools
           command: |
             brew update
-            brew install llvm lld mtools dtc cmake ninja pkgconf bison zstd openssl@3 ipsw unifdef nasm iasl
+            brew install llvm lld mtools dtc cmake ninja pkgconf bison zstd openssl@3 ipsw unifdef
+            brew install nasm acpica || true
+            echo "=== optional tools ==="
+            command -v nasm || true
+            command -v iasl || true
+            iasl -v 2>&1 | head -2 || true
       - run:
           name: Build marble iOS27 kernel
           no_output_timeout: 360m
