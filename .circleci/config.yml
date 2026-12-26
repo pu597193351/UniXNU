@@ -36,6 +36,7 @@ jobs:
             export UNIXNU_UEFI="$DEVICE_DIR/firmware/source"
             export UNIXNU_EDK2="$DEVICE_DIR/firmware/source/Mu_Basecore"
             export UNIXNU_UNIQUE_CHIP_ID="00000001"
+            export UNIXNU_FIRMWARE_DEFINES="ENABLE_SECUREBOOT=0"
             export DEVELOPER_DIR="/Applications/Xcode-26.6.app/Contents/Developer"
 
             echo "===== TOOLCHAIN ====="
