@@ -82,6 +82,22 @@ jobs:
             echo "===== LAYOUT DIAG ====="
             echo 'eNqdVN9v2zYQftdfwXnASCW27LgBshn1Q7b4IWjaBq0xBHA8gZYoh7AkCiTlOjPyv++OlCzb6zZgfrDI4/347u67k0WltCXm1QTSH7UIMq0KUnH7kssVacSPcA0CrZQlU3dhYBNxvd4urpZhgBe0iGRphLZs1CfGaub0h4SmYisTMZTKjG+GRtU6EWb4VNaPWuSy3NAw9EE3SSwLvhZt1Hu8BEHCkxcRo38I3vpUtR3Kynwbjq9/vbr6ZbgRuhS5U41Skaii0sIYkdLAaiHODAuuV7kDNBjfRONB48OLY48TzWiQKU1MomVliSzJISMvMsNVLfN0sCvrwfVmsOIG8xGReaH9gJz+HIr/ZfkvVRz+p7dw4tzJrMkikibOZC5Y84A/A9VpXrXgaWzFzjKhtdJmSrWocp4IGh7UKy1Ly7ImE7L337cJuZv9Pt2bKFE1vPfgNnv4/Phx9mneC9/Il9nD0SPcZrdfZ/AAjktu5VbEqdQApK2Ty2gIGdHm3aEEVoiUVQTbUmFHOttonasVoxfQxeQluohWSTH++d3NBQ0x+6pLnPAyhbups0zuyA9TQiPulY6cgTZ8QFnkRpDFMvBZU69CEvAhU26FmdA+WbAqKnkh+ujWcstC+MRG/inCc6QGpgUjQUs7Wp83pYn1T5QmhTRGluumJzh8Yidh6sIAIHGo05Fr19HVKyBloZ8keHeDxVA5dEONtd2bBcUk6HJCUplYZjx4g+A9CCPWhSiteYNqqAxsziccxZCHGSrzt+Fq3iKripyGR0wDWLkytUZgRlimRZTJMuV5zjTtscUfveVl2IMya0TAdfKCcge7BybPC1B5XoLO8xKUMEwYrbWqK3YVwmZRSVJXEqo2xTZiRr5VLO4TlWVhlx6kpqUwkbSiMKybHNQnU+AJtCDiVQVJ+NZQ0nhz/UQ/PpFutBJVWlnWwglcNcUaFbsGeBCH0namOLJivaBII7p0pHV33yPH2zh+uP/0YXZ3P6eTk63R5oxoRZky5iy3nC775HAkl8cBoFKJSttFCVyI4/nsaR7Pnma/0WUAXuKNqHD9F3zHFqjr3aCfBTy79FZ9gkfI8FB2yKNTJu+nZEXeH0sum4uHAePBc7kuIU7Oi1XKyXZC2Ba0Rrt3GbbrJzIY7a5Ho1EAo6YRkDNgLUI/BPGWH6dydzu/pUsfMWgXWGsx3benyY+7N+Lcwq7CjxN48+m+8etk4Lk4SMiAHLRhKM9H3vfG6teuSc0aaSexOhlTP9Zil2C9Z+4jVUm4QdnkbA+3G6niGhZVxmHEUhyDZiGBRfh9Np6Y4xarmnUi1ufrwBxYeFgI3uxoI7QE92FRHdXQ2ek8tdQGhVPOtl0hZI8+JuOReQMUqOfL6oq465NNnvaBHMa6fQH+17A0TujaJ6Owf/L24eHuO9KH269zJw58dVIRI3tbRnl+XULQEP4hbHCKszWY7tuTo4baCp3l6lsnBn4cc4ch+Oke//EeQm5/AaUMB8Y=' | base64 -d | python3 -c 'import sys,zlib;exec(zlib.decompress(sys.stdin.buffer.read()))' "$GITHUB_WORKSPACE" || true
             exit "$KERNEL_RC"
+      - run:
+          name: Stage build outputs
+          when: always
+          command: |
+            set -uo pipefail
+            STAGE="$PWD/.artifacts"
+            rm -rf "$STAGE"; mkdir -p "$STAGE"
+            WORK="$PWD/out/marble/ios-27.2-24B119/marble_ios27"
+            if [ -d "$WORK/kernel" ]; then mkdir -p "$STAGE/kernel"; cp -R "$WORK/kernel/." "$STAGE/kernel/"; fi
+            if [ -d "$WORK/logs" ]; then cp -R "$WORK/logs" "$STAGE/logs"; fi
+            find "$STAGE" -type f -size +900M -delete || true
+            du -sh "$STAGE" || true
+            ls -lR "$STAGE/kernel" || true
+      - store_artifacts:
+          path: .artifacts
+          destination: marble-ios27-kernel
 
 workflows:
   build:
