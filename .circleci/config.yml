@@ -1,9 +1,11 @@
-# CircleCI macOS job for FoxLinne os27 (iOS 27.3.1 / 24C101) mainline.
-# ONLY the Apple-mandatory XNU kernel compile + strict prelink runs here.
-# Source is the unmodified upstream FoXLinne/UniXNU-marble os27 tree:
-# no local patches, no --allow-missing, no custom prelink scripts.
-# Everything else (UEFI bootstrap, UFS windows, boot image, flashing, USB
-# diagnostics) runs locally in WSL.
+# CircleCI macOS job for FoxLinne os27 (HEAD 5b99cfb) mainline.
+# macOS-only steps of the official "./marble build" pipeline:
+#   scripts/build_core.py + build_device.py::kernel_build()
+#   (xcrun/iphoneos SDK, Homebrew LLVM, official strict prelink).
+# Zero modifications to upstream sources; no --allow-missing; no custom prelink.
+# The device's local outputs/UniXNU_marble/inputs/ tree (FoxLinne README "本机输入")
+# is supplied via MARBLE_INPUTS_URL or restored from cache. Everything else
+# (UEFI bootstrap, UFS windows, boot image, flashing, USB diagnostics) is local.
 version: 2.1
 
 jobs:
@@ -16,6 +18,7 @@ jobs:
       HOMEBREW_NO_ENV_HINTS: 1
       HOMEBREW_NO_AUTO_UPDATE: 1
       ZERO_AR_DATE: "1"
+      DEVELOPER_DIR: "/Applications/Xcode-26.6.app/Contents/Developer"
     steps:
       - checkout
 
@@ -24,7 +27,7 @@ jobs:
           command: |
             set -euo pipefail
             MISSING=""
-            for f in llvm lld cmake ninja pkgconf bison zstd openssl@3 ipsw unifdef libusb dtc mtools; do
+            for f in llvm lld python@3.12 ipsw libusb; do
               brew list --formula "$f" >/dev/null 2>&1 || MISSING="$MISSING $f"
             done
             if [ -n "$MISSING" ]; then
@@ -33,9 +36,12 @@ jobs:
             else
               echo "all host tools already installed"
             fi
+            export PATH="/opt/homebrew/opt/python@3.12/bin:/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:$PATH"
             sw_vers
             xcodebuild -version
             xcrun --sdk iphoneos --show-sdk-path
+            python3 --version
+            test -x /opt/homebrew/opt/llvm/bin/llvm-objcopy
 
       - run:
           name: Fetch unmodified official os27 source
@@ -46,72 +52,108 @@ jobs:
             git clone --progress https://github.com/FoXLinne/UniXNU-marble.git src
             git -C src checkout -q "$OFFICIAL"
             echo "official HEAD: $(git -C src log -1 --format='%H %ci %s')"
-            echo "modified files: $(git -C src status --porcelain | wc -l)"
+            test "$(git -C src status --porcelain | wc -l | tr -d ' ')" = "0"
             cat src/unixnu.lock > .kernel-fingerprint
             cat src/board.toml >> .kernel-fingerprint
             cat src/profiles/os/kernel/profile.toml >> .kernel-fingerprint
-            cat src/configs/marble_defconfig >> .kernel-fingerprint
-            cat src/shared/source/feeds.toml >> .kernel-fingerprint
+            cat src/profiles/system.json >> .kernel-fingerprint
+            cat src/profiles/storage.json >> .kernel-fingerprint
+            cat src/scripts/build_device.py >> .kernel-fingerprint
+            cat src/scripts/build_core.py >> .kernel-fingerprint
+            cat src/scripts/kernel_toolchain.py >> .kernel-fingerprint
+            cat src/scripts/prelink.py >> .kernel-fingerprint
             echo "kernel fingerprint: $(shasum -a 256 .kernel-fingerprint | awk '{print $1}')"
 
       - restore_cache:
           keys:
-            - v5-os27-kernel-{{ checksum ".kernel-fingerprint" }}
+            - v6-os27-kernel-{{ checksum ".kernel-fingerprint" }}
 
       - run:
-          name: Build official XNU kernel and strict prelink
+          name: Prepare official workspace and local inputs
+          command: |
+            set -euo pipefail
+            ROOT="$PWD/outputs/UniXNU_marble"
+            DEVICE="$PWD/work/UniXNU-marble"
+            mkdir -p "$ROOT/inputs" "$ROOT/build/kernel" "$ROOT/development"
+            if [ "$DEVICE" != "$PWD/src" ]; then
+              rm -rf "$DEVICE"
+              cp -a "$PWD/src" "$DEVICE"
+            fi
+            if [ ! -f "$ROOT/inputs/sdk/tree/marble-boot/obj/MarbleCpu.command.json" ] && [ -n "${MARBLE_INPUTS_URL:-}" ]; then
+              echo "fetching local inputs archive from MARBLE_INPUTS_URL"
+              curl -fL --retry 3 --progress-bar -o /tmp/marble-inputs.tar.gz "$MARBLE_INPUTS_URL"
+              tar -xzf /tmp/marble-inputs.tar.gz -C "$ROOT/inputs" --strip-components=1
+              rm -f /tmp/marble-inputs.tar.gz
+            fi
+            python3 -c '
+            import hashlib, json, sys, tomllib
+            from pathlib import Path
+            root = Path(sys.argv[1])
+            device = Path(sys.argv[2])
+            profile = tomllib.loads((device / "profiles/os/kernel/profile.toml").read_text())
+            required = [
+                "sdk/tree/marble-boot/obj/MarbleCpu.command.json",
+                "sdk/tree/build/xnu/ios-release-obj/RELEASE_ARM64_BCM2837/mach.release.bcm2837.link",
+                "sdk/tree/build/xnu/ios-release-obj/RELEASE_ARM64_BCM2837/.LDFLAGS",
+                "sdk/tree/build/xnu/ios-release-obj/RELEASE_ARM64_BCM2837/.linkarchives",
+                "sdk/sensor-work/registry/vendor.bin",
+                "sdk/kernelcache.decompressed",
+                "kernel/core.a",
+                "runtime/runtime.gpuaddon",
+                "system/dyld-pins.json",
+            ]
+            missing = [p for p in required if not (root / "inputs" / p).is_file()]
+            if missing:
+                raise SystemExit("missing local inputs (FoxLinne README): " + ", ".join(missing))
+            pinned = profile["kernel"]["prelink"]["kernelcache_sha256"]
+            actual = hashlib.file_digest((root / "inputs/sdk/kernelcache.decompressed").open("rb"), "sha256").hexdigest()
+            if actual != pinned:
+                raise SystemExit("kernelcache SHA256 mismatch: %s != %s" % (actual, pinned))
+            print("local inputs OK; pinned kernelcache", actual)
+            ' "$ROOT" "$DEVICE"
+
+      - run:
+          name: Build official marble kernel and strict prelink
           no_output_timeout: 360m
           command: |
             set -euo pipefail
-            SRC="$PWD/src"
-            UNIXNU="$SRC/shared/source"
-            export DEVELOPER_DIR="/Applications/Xcode-26.6.app/Contents/Developer"
-            export PATH="$(brew --prefix unifdef)/bin:$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$PATH"
-            export UNIXNU_DEVICE="$SRC"
-            export UNIXNU_OUT="$UNIXNU/out"
-            export UNIXNU_UNIQUE_CHIP_ID="00000001"
-            export UNIXNU_IPSW=""
+            export PATH="/opt/homebrew/opt/python@3.12/bin:/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:$PATH"
+            export MARBLE_OUTPUT="$PWD/outputs/UniXNU_marble"
+            SCRIPTS="$PWD/work/UniXNU-marble/scripts"
+            WORK="$MARBLE_OUTPUT/build/kernel"
+            cd "$SCRIPTS"
 
-            cd "$UNIXNU"
-            ./unixnu defconfig marble_defconfig
-            ./unixnu ipsw fetch KernelCache
-            KERNELCACHE=$(find "$UNIXNU/out" -name kernelcache.decompressed -print -quit)
-            [ -n "$KERNELCACHE" ] && export UNIXNU_KERNELCACHE="$KERNELCACHE"
-
-            WORK=$(find "$UNIXNU/out" -name kernel.json -path '*/kernel/*' -print -quit)
-            [ -n "$WORK" ] && WORK=$(dirname "$WORK")
-            if [ -n "$WORK" ] && [ -f "$WORK/kernel.macho" ] && [ -f "$WORK/kernel.json" ] && python3 -c '
-            import json,sys
-            d=json.load(open(sys.argv[1]))
-            bad=[k for k in ("mapping_complete","runtime_qualified","loadable") if not d.get(k)]
-            sys.exit(1 if (bad or d.get("allow_missing")) else 0)' "$WORK/kernel.json"; then
-              echo "===== KERNEL CACHE HIT: official strict kernel already valid ====="
-            else
-              echo "===== KERNEL CACHE MISS: running ./unixnu build kernel ====="
-              ./unixnu build kernel
-              WORK=$(find "$UNIXNU/out" -name kernel.json -path '*/kernel/*' -print -quit)
-              WORK=$(dirname "$WORK")
+            if [ ! -f "$MARBLE_OUTPUT/inputs/kernel/core.a" ]; then
+              echo "===== rebuilding official core.a via scripts/build_core.py ====="
+              python3 build_core.py
+              cp -f "$WORK/core-build/core.a" "$MARBLE_OUTPUT/inputs/kernel/core.a"
             fi
 
-            echo "WORK=$WORK"
-            echo "$WORK" > .kernel-work.path
+            echo "===== official build_device.py::kernel_build() ====="
             python3 -c '
-            import json
-            work = open(".kernel-work.path").read().strip()
-            d = json.load(open(work + "/kernel.json"))
-            bad = [k for k in ("mapping_complete", "runtime_qualified", "loadable") if not d.get(k)]
-            if bad or d.get("allow_missing"):
-                raise SystemExit("strict prelink FAILED: incomplete=%s, allow_missing=%s" % (bad, d.get("allow_missing")))
-            print("strict prelink OK:", d.get("candidate_bytes"), "bytes", d.get("candidate_sha256"))
+            import sys
+            sys.path.insert(0, "scripts")
+            from build_device import kernel_build
+            kernel_build()
             '
 
+            python3 -c '
+            import json, sys
+            p = sys.argv[1]
+            d = json.load(open(p))
+            bad = [k for k in ("mapping_complete", "runtime_qualified", "loadable") if not d.get(k)]
+            if bad or d.get("allow_missing") or d.get("missing") or d.get("stubbed") or not d.get("candidate_written"):
+                raise SystemExit("official strict prelink FAILED: %s; allow_missing=%s" % (bad, d.get("allow_missing")))
+            print("official strict prelink OK:", d.get("candidate_sha256"))
+            ' "$WORK/kernel.fileset.json"
+            ls -lh "$WORK/kernel.release.macho" "$WORK/kernel.fileset.json" "$WORK/kernel.release.debug.json"
+
       - save_cache:
-          key: v5-os27-kernel-{{ checksum ".kernel-fingerprint" }}
+          key: v6-os27-kernel-{{ checksum ".kernel-fingerprint" }}
           paths:
-            - src/shared/source/refer
-            - src/shared/source/.cache
-            - src/shared/source/build
-            - src/shared/source/out
+            - outputs/UniXNU_marble/inputs
+            - outputs/UniXNU_marble/build/kernel
+            - outputs/UniXNU_marble/build/runtime
 
       - run:
           name: Stage kernel artifacts for download
@@ -121,20 +163,12 @@ jobs:
             STAGE="$PWD/.artifacts"
             rm -rf "$STAGE"
             mkdir -p "$STAGE"
-            UNIXNU="$PWD/src/shared/source"
-            WORK=$(cat .kernel-work.path 2>/dev/null || true)
-            if [ -n "$WORK" ] && [ -d "$WORK" ]; then
-              cp -f "$WORK/kernel.macho" "$STAGE/kernel.macho" || true
-              cp -f "$WORK/kernel.json" "$STAGE/kernel.json" || true
-              TREE=$(find "$UNIXNU/out" -type d -name tree -print -quit)
-              if [ -n "$TREE" ]; then
-                tar -czf "$STAGE/sdk-tree.tar.gz" -C "$(dirname "$TREE")" tree
-                find "$TREE" -name core.a -exec cp -f {} "$STAGE/core.a" \; -quit
-              fi
-            fi
-            cp -f .kernel-fingerprint "$STAGE/kernel.fingerprint" || true
-            find "$UNIXNU/out" -path '*/logs/kernel.log' -exec cp -f {} "$STAGE/kernel.log" \; || true
-            find "$UNIXNU/out" -path '*/logs/prelink.log' -exec cp -f {} "$STAGE/prelink.log" \; || true
+            WORK="$PWD/outputs/UniXNU_marble/build/kernel"
+            for f in kernel.release.macho kernel.fileset.macho kernel.fileset.json kernel.release.debug.json kernel.native.macho; do
+              cp -f "$WORK/$f" "$STAGE/$f" 2>/dev/null || true
+            done
+            find "$WORK" -name '*.log' -maxdepth 2 -exec cp -f {} "$STAGE" \; 2>/dev/null || true
+            cp -f .kernel-fingerprint "$STAGE/kernel.fingerprint" 2>/dev/null || true
             du -sh "$STAGE" || true
             ls -lh "$STAGE" || true
 
