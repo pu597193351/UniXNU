@@ -95,15 +95,15 @@ jobs:
 
             echo "WORK=$WORK"
             echo "$WORK" > .kernel-work.path
-            python3 - <<'PY'
+            python3 -c '
             import json
-            work = open('.kernel-work.path').read().strip()
-            d = json.load(open(work + '/kernel.json'))
-            bad = [k for k in ('mapping_complete', 'runtime_qualified', 'loadable') if not d.get(k)]
-            if bad or d.get('allow_missing'):
-                raise SystemExit(f'strict prelink FAILED: incomplete={bad}, allow_missing={d.get("allow_missing")}')
-            print('strict prelink OK:', d.get('candidate_bytes'), 'bytes', d.get('candidate_sha256'))
-            PY
+            work = open(".kernel-work.path").read().strip()
+            d = json.load(open(work + "/kernel.json"))
+            bad = [k for k in ("mapping_complete", "runtime_qualified", "loadable") if not d.get(k)]
+            if bad or d.get("allow_missing"):
+                raise SystemExit("strict prelink FAILED: incomplete=%s, allow_missing=%s" % (bad, d.get("allow_missing")))
+            print("strict prelink OK:", d.get("candidate_bytes"), "bytes", d.get("candidate_sha256"))
+            '
 
       - save_cache:
           key: v5-os27-kernel-{{ checksum ".kernel-fingerprint" }}
