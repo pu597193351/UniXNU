@@ -18,6 +18,7 @@ jobs:
       HOMEBREW_NO_ENV_HINTS: 1
       HOMEBREW_NO_AUTO_UPDATE: 1
       ZERO_AR_DATE: "1"
+      HOMEBREW_NO_INSTALL_UPGRADE: 1
       DEVELOPER_DIR: "/Applications/Xcode-26.6.app/Contents/Developer"
     steps:
       - checkout
@@ -26,16 +27,28 @@ jobs:
           name: Install macOS host tools
           command: |
             set -euo pipefail
-            MISSING=""
-            for f in llvm lld python@3.12 ipsw libusb; do
-              brew list --formula "$f" >/dev/null 2>&1 || MISSING="$MISSING $f"
+            repair_brew_links() {
+              if brew list --formula ca-certificates >/dev/null 2>&1; then
+                brew unlink ca-certificates >/dev/null 2>&1 || true
+                brew link --overwrite ca-certificates >/dev/null 2>&1 || brew reinstall ca-certificates >/dev/null 2>&1 || true
+              fi
+            }
+            install_one() {
+              local formula="$1"
+              if brew list --formula "$formula" >/dev/null 2>&1; then
+                return 0
+              fi
+              echo "installing: $formula"
+              if ! brew install "$formula"; then
+                echo "retrying $formula after repairing Homebrew links"
+                repair_brew_links
+                brew install "$formula"
+              fi
+            }
+            repair_brew_links
+            for formula in llvm lld python@3.12 ipsw libusb; do
+              install_one "$formula"
             done
-            if [ -n "$MISSING" ]; then
-              echo "installing:$MISSING"
-              brew install $MISSING
-            else
-              echo "all host tools already installed"
-            fi
             export PATH="/opt/homebrew/opt/python@3.12/bin:/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:$PATH"
             sw_vers
             xcodebuild -version
