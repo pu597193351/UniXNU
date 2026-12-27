@@ -30,7 +30,7 @@ jobs:
             set -euo pipefail
             # CircleCI macOS images can ship an old Homebrew refusing modern
             # bottle steps ("unknown install step: set_permissions") or with a
-            # stale ca-certificates link in the Cellar.
+            # stale ca-certificates / keg link state in the Cellar.
             brew update
             repair_brew_links() {
               if brew list --formula ca-certificates >/dev/null 2>&1; then
@@ -38,33 +38,78 @@ jobs:
                 brew link --overwrite ca-certificates >/dev/null 2>&1 || brew reinstall ca-certificates >/dev/null 2>&1 || true
               fi
             }
-            install_one() {
-              local formula="$1"
-              if brew list --formula "$formula" >/dev/null 2>&1; then
+            formula_binary() {
+              case "$1" in
+                python@3.12|python@3.13|python@3.11) printf '%s/bin/python3' "$2" ;;
+                llvm) printf '%s/bin/llvm-objcopy' "$2" ;;
+                lld) printf '%s/bin/ld64.lld' "$2" ;;
+                dtc) printf '%s/bin/dtc' "$2" ;;
+                mtools) printf '%s/bin/mcopy' "$2" ;;
+              esac
+            }
+            ensure_formula() {
+              local formula="$1" prefix exe
+              prefix="$(brew --prefix "$formula" 2>/dev/null || true)"
+              exe="$(formula_binary "$formula" "$prefix")"
+              if [ -n "$prefix" ] && [ -x "$exe" ]; then
+                echo "ok: $formula -> $exe"
                 return 0
               fi
               echo "installing: $formula"
-              if ! brew install "$formula"; then
-                echo "retrying $formula after repairing Homebrew links"
-                repair_brew_links
-                brew install "$formula"
-              fi
+              brew install "$formula" || { repair_brew_links; brew reinstall "$formula"; }
+              prefix="$(brew --prefix "$formula")"
+              exe="$(formula_binary "$formula" "$prefix")"
+              [ -x "$exe" ] || { echo "formula $formula still lacks $exe"; brew info "$formula"; exit 1; }
+              echo "ready: $formula -> $exe"
             }
             repair_brew_links
-            for formula in llvm lld python@3.12 dtc mtools; do
-              install_one "$formula"
+            for formula in llvm lld dtc mtools; do
+              ensure_formula "$formula"
             done
-            export PATH="/opt/homebrew/opt/python@3.12/bin:/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:$PATH"
-            python3 --version
+
+            PY=""
+            for candidate in python@3.12 python@3.13 python@3.11; do
+              if brew list --formula "$candidate" >/dev/null 2>&1; then
+                ensure_formula "$candidate"
+              fi
+              prefix="$(brew --prefix "$candidate" 2>/dev/null || true)"
+              exe="$(formula_binary "$candidate" "$prefix")"
+              if [ -x "$exe" ]; then
+                PY="$exe"
+                break
+              fi
+            done
+            if [ -z "$PY" ]; then
+              ensure_formula python@3.12
+              PY="$(brew --prefix python@3.12)/bin/python3"
+            fi
+            "$PY" -c 'import sys, tomllib; assert sys.version_info >= (3, 11); print("python OK:", sys.version.split()[0])'
+
+            LLVM_PREFIX="$(brew --prefix llvm)"
+            LLD_PREFIX="$(brew --prefix lld)"
+            # Official ios27_migration.py::environment() hardcodes these paths.
+            mkdir -p /opt/homebrew/opt
+            [ "$LLVM_PREFIX" = "/opt/homebrew/opt/llvm" ] || ln -sfn "$LLVM_PREFIX" /opt/homebrew/opt/llvm
+            [ "$LLD_PREFIX" = "/opt/homebrew/opt/lld" ] || ln -sfn "$LLD_PREFIX" /opt/homebrew/opt/lld
+            test -x /opt/homebrew/opt/llvm/bin/llvm-objcopy
+            test -x /opt/homebrew/opt/lld/bin/ld64.lld
+
+            PY_BIN="$(dirname "$PY")"
+            TOOLCHAIN_PATH="$PY_BIN:$LLVM_PREFIX/bin:$LLD_PREFIX/bin:$(brew --prefix)/bin"
+            printf 'export PY=%q\n' "$PY" > .toolchain.env
+            printf 'export TOOLCHAIN_PATH=%q\n' "$TOOLCHAIN_PATH" >> .toolchain.env
+            export PATH="$TOOLCHAIN_PATH:$PATH"
             sw_vers
             xcodebuild -version
             xcrun --sdk iphoneos --show-sdk-path
-            test -x /opt/homebrew/opt/llvm/bin/llvm-objcopy
+            cat .toolchain.env
 
       - run:
           name: Fetch unmodified official os27 afd843a1 source
           command: |
             set -euo pipefail
+            source .toolchain.env
+            export PATH="$TOOLCHAIN_PATH:$PATH"
             OFFICIAL=afd843a187786ac0e55e765a2c6c1331c2dbead6
             mkdir -p work
             rm -rf work/UniXNU-marble
@@ -92,8 +137,8 @@ jobs:
           no_output_timeout: 360m
           command: |
             set -euo pipefail
-            export PATH="/opt/homebrew/opt/python@3.12/bin:/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:$PATH"
-            PY=/opt/homebrew/opt/python@3.12/bin/python3
+            source .toolchain.env
+            export PATH="$TOOLCHAIN_PATH:$PATH"
             MIG=work/UniXNU-marble/scripts/ios27_migration.py
             OUT=outputs/UniXNU_marble/ios27_24B119
             if [ ! -f "$OUT/ipsw/24B119/kernelcache.decompressed" ]; then
@@ -123,8 +168,8 @@ jobs:
           no_output_timeout: 360m
           command: |
             set -euo pipefail
-            export PATH="/opt/homebrew/opt/python@3.12/bin:/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:$PATH"
-            PY=/opt/homebrew/opt/python@3.12/bin/python3
+            source .toolchain.env
+            export PATH="$TOOLCHAIN_PATH:$PATH"
             MIG=work/UniXNU-marble/scripts/ios27_migration.py
             OUT=outputs/UniXNU_marble/ios27_24B119
             if [ ! -f "$OUT/kernel.fileset.json" ] || ! "$PY" -c '
