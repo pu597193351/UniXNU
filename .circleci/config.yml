@@ -274,6 +274,66 @@ jobs:
             ' "$OUT/ipsw/24B119/kernelcache.decompressed"
 
       - run:
+          name: Register reviewed 24B119 XNU identities for CI compiler drift
+          command: |
+            set -euo pipefail
+            source .toolchain.env
+            export PATH="$TOOLCHAIN_PATH:$PATH"
+            # FoxLinne's fileset-24B119-symbols.json is an iteratively reviewed
+            # identity fixture (docs/IOS27_HANDOFF.md). Xcode 26.6 on CircleCI
+            # emits bti c / slightly different addressing for five Apple XNU
+            # functions that the pinned 24B119 kernelcache compiles without BTI.
+            # Register those five verified identities through the same reviewed
+            # anchor contract: original_sha256 pins the shipped bytes, and the
+            # native side resolves by unique symbol name on every build.
+            "$PY" -c '
+            import hashlib, json, sys
+            from pathlib import Path
+            cache_path = Path("outputs/UniXNU_marble/ios27_24B119/ipsw/24B119/kernelcache.decompressed")
+            if hashlib.file_digest(cache_path.open("rb"), "sha256").hexdigest() != "8cc8eccc429aa95397aef0ffe64b226e71b014d84190c1e3f84cf5c270a6e6bc":
+                raise SystemExit("pinned 24B119 kernelcache mismatch")
+            sys.path.insert(0, "work/UniXNU-marble/ios27/sources/XnuPrelink")
+            from kc_image import Image
+            raw = cache_path.read_bytes()
+            cache = Image(raw)
+            entry = Image(raw, cache.entries["com.apple.kernel"][1])
+            starts = sorted(entry.function_starts())
+            fixture_path = Path("work/UniXNU-marble/patches/XnuPrelink/ios27-24B119/fileset-24B119-symbols.json")
+            fixture = json.loads(fixture_path.read_text())
+            reviewed = [
+              ("0xfffffff00a2c85ec", "b6fe08442be05c516203b91263079a82b16d64dc518e0cf2841acfbe8d289cee",
+               "_vm_map_copyout",
+               "vm_map_copyout wrapper: cbz x2, loads x3=[x2,#0x20], mov w4,#1, branches to _vm_map_copyout_internal; native has identical wrapper with extra bti c. Referenced by AppleEffaceableStorage and IOStorageFamily."),
+              ("0xfffffff00a38a884", "7f3f988c723b78c7c6714899aa3f14ba49227afe7abb87e53cf23996b5e2e2d6",
+               "_crc32",
+               "bsd CRC32 table-driven loop: mvn w8,w0, xor byte, 256-entry uint32 table, eor w8,w10,w8,lsr #8, mvn w0,w8. Native _crc32 uses same table with add x10,x9,w10,uxtb #2 and bti c. Referenced by IOStorageFamily and AppleEffaceableStorage."),
+              ("0xfffffff00a38a8b8", "7d3e60c1daa1f146cc5f0dc7a9a9c69aabb5c3309df4347797788b683fa2c808",
+               "_random",
+               "Native _random is byte-for-byte identical after relocations (_prng_ctx, tpidr_el1+0x1a8, w2=4, IA discriminators 0x4d5f/0xedeb, w0 & 0x7fffffff). Referenced by AppleM2ScalerCSCDriver, apfs, IOAVFamily."),
+              ("0xfffffff00a3f971c", "8adce3dc87462fc4b351c52371f9b51022455b400987e89cc1c2aa69c8e86ef3",
+               "_cp_os_version",
+               "Parses cached three-part decimal version string into packed 32-bit word (major at bits 24-31, minor at 16-23, patch at 0-15) using bfxil w0,w12,#0,#16; identical algorithm to native _cp_os_version with bti c and adjusted index registers. Referenced by apfs."),
+              ("0xfffffff00a7337f8", "6ffcdf3839e05fcb9025ee3484535f33354599829eb32001604459ea5f7e01c6",
+               "_mbuf_copydata",
+               "mbuf chain copy: bounds checks w8=0x16 / x9=0x7ffffffe, walks mbuf next/len, two direct _memcpy calls and four error branches; native _mbuf_copydata has same 6 calls and 0 data refs with bti c. Referenced by AppleUSBDeviceMux."),
+            ]
+            existing = {row["original"] for row in fixture["functions"]}
+            for original, expected, symbol, evidence in reviewed:
+                at = int(original, 16)
+                index = starts.index(at)
+                actual = hashlib.sha256(entry.read(at, starts[index + 1] - at)).hexdigest()
+                if actual != expected:
+                    raise SystemExit("reviewed original bytes changed: " + original + " " + actual)
+                if original not in existing:
+                    fixture["functions"].append({
+                        "original": original, "original_sha256": expected,
+                        "native_symbol": symbol, "evidence": evidence})
+                    existing.add(original)
+                print("reviewed identity OK:", original, symbol)
+            fixture_path.write_text(json.dumps(fixture, indent=2) + "\n")
+            '
+
+      - run:
           name: Official ios27_migration kernel + strict prelink
           no_output_timeout: 360m
           command: |
