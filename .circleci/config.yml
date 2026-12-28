@@ -39,12 +39,22 @@ jobs:
               fi
             }
             formula_binary() {
+              local prefix="${2:-}" ver
               case "$1" in
-                python@3.12|python@3.13|python@3.11) printf '%s/bin/python3' "$2" ;;
-                llvm) printf '%s/bin/llvm-objcopy' "$2" ;;
-                lld) printf '%s/bin/ld64.lld' "$2" ;;
-                dtc) printf '%s/bin/dtc' "$2" ;;
-                mtools) printf '%s/bin/mcopy' "$2" ;;
+                python@3.*)
+                  ver="${1#python@}"
+                  if [ -x "$prefix/bin/python3" ]; then
+                    printf '%s/bin/python3' "$prefix"
+                  elif [ -x "$prefix/libexec/bin/python3" ]; then
+                    printf '%s/libexec/bin/python3' "$prefix"
+                  elif [ -x "$(brew --prefix)/bin/python$ver" ]; then
+                    printf '%s/bin/python%s' "$(brew --prefix)" "$ver"
+                  fi
+                  ;;
+                llvm) [ -n "$prefix" ] && printf '%s/bin/llvm-objcopy' "$prefix" ;;
+                lld) [ -n "$prefix" ] && printf '%s/bin/ld64.lld' "$prefix" ;;
+                dtc) [ -n "$prefix" ] && printf '%s/bin/dtc' "$prefix" ;;
+                mtools) [ -n "$prefix" ] && printf '%s/bin/mcopy' "$prefix" ;;
               esac
             }
             ensure_formula() {
