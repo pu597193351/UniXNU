@@ -193,15 +193,15 @@ jobs:
             # scripts/build_ios27_drivers.py (FAMILY_PREBUILT / WIFI_OBJECTS).
             if [ ! -f "$OUT/wifi/objects/build-report.json" ]; then
               echo "===== official build_marble_wifi.py: staging Ath12kWifi ====="
-              "$PY" -c '
-              import sys
-              from pathlib import Path
-              device = Path("work/UniXNU-marble").resolve()
-              sys.path.insert(0, str(device / "scripts"))
-              from marble_sources import stage_ios18
-              wifi_module = stage_ios18("Ath12kWifi", Path("outputs/UniXNU_marble/ios27_24B119/wifi/Ath12kWifi"))
-              print("staged:", wifi_module)
-              '
+            "$PY" -c '
+            import sys
+            from pathlib import Path
+            device = Path("work/UniXNU-marble").resolve()
+            sys.path.insert(0, str(device / "scripts"))
+            from marble_sources import stage_ios18
+            wifi_module = stage_ios18("Ath12kWifi", Path("outputs/UniXNU_marble/ios27_24B119/wifi/Ath12kWifi"))
+            print("staged:", wifi_module)
+            '
               echo "===== official build_marble_wifi.py: compiling wifi objects ====="
               "$PY" work/UniXNU-marble/scripts/build_marble_wifi.py \
                 "$OUT/wifi/Ath12kWifi" "$OUT/wifi/objects" 2>&1 | tail -n 40
