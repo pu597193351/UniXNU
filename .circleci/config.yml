@@ -288,31 +288,22 @@ jobs:
             bad = [k for k in ("candidate_written", "mapping_complete", "runtime_qualified", "loadable") if not d.get(k)]
             sys.exit(1 if (bad or d.get("missing") or d.get("stubbed") or d.get("allow_missing")) else 0)
             ' "$OUT/kernel.fileset.json"; then
-              echo "===== official ios27_migration.py kernel ====="
+              # On a clean CI tree the first RELEASE link both fails on foreign
+              # <initial-undefines> (DART/UAT) and produces the RELEASE compile
+              # records + all-kpi.exp / all-alias.exp / justlto.o. FoxLinne's
+              # local iterative build already has those records, so
+              # build_ios27_drivers.py::compile_record() uses RELEASE flags;
+              # on a clean tree it otherwise falls back to DEVELOPMENT, which
+              # enables UBSan minimal runtime and VM_TAG_SIZECLASSES and pulls
+              # __ubsan_handle_*_minimal / __zone_site_register into the board
+              # archives. A second unmodified kernel pass reproduces the
+              # official local state: RELEASE compile records now exist,
+              # official release() filters board-release.exports and links.
+              echo "===== official ios27_migration.py kernel (pass 1: seed RELEASE records) ====="
               "$PY" "$MIG" kernel || {
-                OBJ="$OUT/tree/build/xnu/ios-release-obj/RELEASE_ARM64_BCM2837"
-                echo "===== first RELEASE link seeds all-kpi.exp / all-alias.exp / justlto.o ====="
-                ls -lh "$OBJ/all-kpi.exp" "$OBJ/all-alias.exp" "$OBJ/justlto.o" 2>&1 || true
-                if [ -f "$OBJ/all-kpi.exp" ] && [ -f "$OBJ/all-alias.exp" ] && [ -e "$OBJ/justlto.o" ]; then
-                  echo "===== retrying official release() with filtered board-release.exports ====="
-            "$PY" -c '
-            import sys
-            sys.path.insert(0, "work/UniXNU-marble/scripts")
-            import ios27_migration as m
-            out = m.DEFAULT_OUTPUT
-            env = m.environment(out)
-            env.update(UNIXNU_PATCH_LIST=str(out / "xnu-patches.list"), XNU_BOOTSTRAP="0")
-            m.release(out, env)
-            ' || {
-                    echo "===== OFFICIAL RELEASE RETRY FAILED: tail of logs ====="
-                    for logfile in "$OUT"/logs/*.log; do
-                      [ -f "$logfile" ] || continue
-                      echo "----- $(basename "$logfile") -----"
-                      tail -n 120 "$logfile" || true
-                    done
-                    exit 1
-                  }
-                else
+                echo "===== official ios27_migration.py kernel (pass 2: RELEASE compile records) ====="
+                ls -lh "$OUT/tree/build/xnu/ios-release-obj/RELEASE_ARM64_BCM2837/bsd/RELEASE/kern_exec.o.json" 2>&1 || true
+                "$PY" "$MIG" kernel || {
                   echo "===== OFFICIAL KERNEL FAILED: tail of logs ====="
                   for logfile in "$OUT"/logs/*.log; do
                     [ -f "$logfile" ] || continue
@@ -320,7 +311,7 @@ jobs:
                     tail -n 120 "$logfile" || true
                   done
                   exit 1
-                fi
+                }
               }
               echo "===== official ios27_migration.py prelink (strict) ====="
               "$PY" "$MIG" prelink || {
