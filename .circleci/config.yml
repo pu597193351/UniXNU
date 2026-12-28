@@ -152,7 +152,63 @@ jobs:
 
       - restore_cache:
           keys:
-            - v8-official-24b119-{{ checksum ".kernel-fingerprint" }}
+            - v9-official-24b119-{{ checksum ".kernel-fingerprint" }}
+
+      - run:
+          name: Restore pinned marble firmware and build official wifi objects
+          no_output_timeout: 180m
+          command: |
+            set -euo pipefail
+            source .toolchain.env
+            export PATH="$TOOLCHAIN_PATH:$PATH"
+            OUT="$PWD/outputs/UniXNU_marble/ios27_24B119"
+            FW="$PWD/work/UniXNU/.cache/firmware/marble"
+            mkdir -p "$FW" "$OUT/wifi/objects"
+            # SHA256 pins are taken verbatim from the official
+            # records/ios27-24B119/drivers.json of FoXLinne/UniXNU-marble.
+            "$PY" -c '
+            import hashlib, shutil, sys
+            from pathlib import Path
+            dst = Path(sys.argv[1])
+            roots = [Path(p) for p in sys.argv[2:]]
+            pins = {
+                "adsp2.mbn": "8a4fad3f6f746dc3d3fee0864365cc208a20c7406b7f8cda1a02b146bd7c094e",
+                "gmu_gen70000.bin": "b2d3f0e2a98fd6259ab9ffef16df63265542e6cc9a970d53d476e823d432042a",
+                "a730_sqe.fw": "e67d1829f57fc8326d806234b932dc3b78e28a9940df34c70752f17d5f38b7aa",
+                "a730_zap.mbn": "f03e732d07046c01250998d7f1ee2a2fae3e3ae28872320cdd38334e60e9a10e",
+            }
+            for name, expected in pins.items():
+                path = next((r / name for r in roots if (r / name).is_file()), None)
+                if path is None:
+                    raise SystemExit("missing pinned firmware input: " + name)
+                actual = hashlib.file_digest(path.open("rb"), "sha256").hexdigest()
+                if actual != expected:
+                    raise SystemExit("firmware pin mismatch for %s: %s" % (name, actual))
+                shutil.copy2(path, dst / name)
+                print("firmware OK:", name, actual, "<-", path)
+            ' "$FW" "$PWD/inputs/firmware/marble" "$PWD"
+
+            # Official build_ios18_arm64e.py::build_board() recipe for the
+            # prebuilt ath11k/cfg80211/mac80211 object set consumed by
+            # scripts/build_ios27_drivers.py (FAMILY_PREBUILT / WIFI_OBJECTS).
+            if [ ! -f "$OUT/wifi/objects/build-report.json" ]; then
+              echo "===== official build_marble_wifi.py: staging Ath12kWifi ====="
+              "$PY" -c '
+              import sys
+              from pathlib import Path
+              device = Path("work/UniXNU-marble").resolve()
+              sys.path.insert(0, str(device / "scripts"))
+              from marble_sources import stage_ios18
+              wifi_module = stage_ios18("Ath12kWifi", Path("outputs/UniXNU_marble/ios27_24B119/wifi/Ath12kWifi"))
+              print("staged:", wifi_module)
+              '
+              echo "===== official build_marble_wifi.py: compiling wifi objects ====="
+              "$PY" work/UniXNU-marble/scripts/build_marble_wifi.py \
+                "$OUT/wifi/Ath12kWifi" "$OUT/wifi/objects" 2>&1 | tail -n 40
+              test -f "$OUT/wifi/objects/build-report.json"
+            else
+              echo "===== official wifi objects present, skipping ====="
+            fi
 
       - run:
           name: Official ios27_migration fetch + references
@@ -201,9 +257,25 @@ jobs:
             sys.exit(1 if (bad or d.get("missing") or d.get("stubbed") or d.get("allow_missing")) else 0)
             ' "$OUT/kernel.fileset.json"; then
               echo "===== official ios27_migration.py kernel ====="
-              "$PY" "$MIG" kernel
+              "$PY" "$MIG" kernel || {
+                echo "===== OFFICIAL KERNEL FAILED: tail of logs ====="
+                for logfile in "$OUT"/logs/*.log; do
+                  [ -f "$logfile" ] || continue
+                  echo "----- $(basename "$logfile") -----"
+                  tail -n 60 "$logfile" || true
+                done
+                exit 1
+              }
               echo "===== official ios27_migration.py prelink (strict) ====="
-              "$PY" "$MIG" prelink
+              "$PY" "$MIG" prelink || {
+                echo "===== OFFICIAL PRELINK FAILED: tail of logs ====="
+                for logfile in "$OUT"/logs/*.log; do
+                  [ -f "$logfile" ] || continue
+                  echo "----- $(basename "$logfile") -----"
+                  tail -n 60 "$logfile" || true
+                done
+                exit 1
+              }
             else
               echo "===== official strict kernel already valid, cache hit ====="
             fi
@@ -219,9 +291,10 @@ jobs:
             ls -lh "$OUT/kernel.native.macho" "$OUT/kernel.fileset.macho" "$OUT/kernel.fileset.json"
 
       - save_cache:
-          key: v8-official-24b119-{{ checksum ".kernel-fingerprint" }}
+          key: v9-official-24b119-{{ checksum ".kernel-fingerprint" }}
           paths:
             - outputs/UniXNU_marble/ios27_24B119
+            - work/UniXNU/.cache/firmware/marble
             - work/UniXNU-marble/records/ios27-24B119
 
       - run:
