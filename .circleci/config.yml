@@ -290,13 +290,37 @@ jobs:
             ' "$OUT/kernel.fileset.json"; then
               echo "===== official ios27_migration.py kernel ====="
               "$PY" "$MIG" kernel || {
-                echo "===== OFFICIAL KERNEL FAILED: tail of logs ====="
-                for logfile in "$OUT"/logs/*.log; do
-                  [ -f "$logfile" ] || continue
-                  echo "----- $(basename "$logfile") -----"
-                  tail -n 60 "$logfile" || true
-                done
-                exit 1
+                OBJ="$OUT/tree/build/xnu/ios-release-obj/RELEASE_ARM64_BCM2837"
+                echo "===== first RELEASE link seeds all-kpi.exp / all-alias.exp / justlto.o ====="
+                ls -lh "$OBJ/all-kpi.exp" "$OBJ/all-alias.exp" "$OBJ/justlto.o" 2>&1 || true
+                if [ -f "$OBJ/all-kpi.exp" ] && [ -f "$OBJ/all-alias.exp" ] && [ -e "$OBJ/justlto.o" ]; then
+                  echo "===== retrying official release() with filtered board-release.exports ====="
+            "$PY" -c '
+            import sys
+            sys.path.insert(0, "work/UniXNU-marble/scripts")
+            import ios27_migration as m
+            out = m.DEFAULT_OUTPUT
+            env = m.environment(out)
+            env.update(UNIXNU_PATCH_LIST=str(out / "xnu-patches.list"), XNU_BOOTSTRAP="0")
+            m.release(out, env)
+            ' || {
+                    echo "===== OFFICIAL RELEASE RETRY FAILED: tail of logs ====="
+                    for logfile in "$OUT"/logs/*.log; do
+                      [ -f "$logfile" ] || continue
+                      echo "----- $(basename "$logfile") -----"
+                      tail -n 120 "$logfile" || true
+                    done
+                    exit 1
+                  }
+                else
+                  echo "===== OFFICIAL KERNEL FAILED: tail of logs ====="
+                  for logfile in "$OUT"/logs/*.log; do
+                    [ -f "$logfile" ] || continue
+                    echo "----- $(basename "$logfile") -----"
+                    tail -n 120 "$logfile" || true
+                  done
+                  exit 1
+                fi
               }
               echo "===== official ios27_migration.py prelink (strict) ====="
               "$PY" "$MIG" prelink || {
