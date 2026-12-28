@@ -55,6 +55,10 @@ jobs:
                 lld) [ -n "$prefix" ] && printf '%s/bin/ld64.lld' "$prefix" ;;
                 dtc) [ -n "$prefix" ] && printf '%s/bin/dtc' "$prefix" ;;
                 mtools) [ -n "$prefix" ] && printf '%s/bin/mcopy' "$prefix" ;;
+                cmake) [ -n "$prefix" ] && printf '%s/bin/cmake' "$prefix" ;;
+                ninja) [ -n "$prefix" ] && printf '%s/bin/ninja' "$prefix" ;;
+                unifdef) [ -n "$prefix" ] && printf '%s/bin/unifdef' "$prefix" ;;
+                zstd) [ -n "$prefix" ] && printf '%s/bin/zstd' "$prefix" ;;
               esac
             }
             ensure_formula() {
@@ -73,26 +77,27 @@ jobs:
               echo "ready: $formula -> $exe"
             }
             repair_brew_links
-            for formula in llvm lld dtc mtools; do
+            for formula in llvm lld dtc mtools cmake ninja unifdef zstd; do
               ensure_formula "$formula"
             done
 
             PY=""
             for candidate in python@3.12 python@3.13 python@3.11; do
-              if brew list --formula "$candidate" >/dev/null 2>&1; then
-                ensure_formula "$candidate"
-              fi
               prefix="$(brew --prefix "$candidate" 2>/dev/null || true)"
               exe="$(formula_binary "$candidate" "$prefix")"
               if [ -x "$exe" ]; then
                 PY="$exe"
                 break
               fi
+              ensure_formula "$candidate"
+              prefix="$(brew --prefix "$candidate")"
+              exe="$(formula_binary "$candidate" "$prefix")"
+              if [ -x "$exe" ]; then
+                PY="$exe"
+                break
+              fi
             done
-            if [ -z "$PY" ]; then
-              ensure_formula python@3.12
-              PY="$(brew --prefix python@3.12)/bin/python3"
-            fi
+            [ -n "$PY" ] && [ -x "$PY" ] || { echo "no usable python3 >= 3.11 found"; exit 1; }
             "$PY" -c 'import sys, tomllib; assert sys.version_info >= (3, 11); print("python OK:", sys.version.split()[0])'
 
             LLVM_PREFIX="$(brew --prefix llvm)"
@@ -105,7 +110,14 @@ jobs:
             test -x /opt/homebrew/opt/lld/bin/ld64.lld
 
             PY_BIN="$(dirname "$PY")"
-            TOOLCHAIN_PATH="$PY_BIN:$LLVM_PREFIX/bin:$LLD_PREFIX/bin:$(brew --prefix)/bin"
+            EXTRA_BINS=""
+            for formula in dtc mtools cmake ninja unifdef zstd; do
+              prefix="$(brew --prefix "$formula" 2>/dev/null || true)"
+              if [ -n "$prefix" ] && [ -d "$prefix/bin" ]; then
+                EXTRA_BINS="$EXTRA_BINS:$prefix/bin"
+              fi
+            done
+            TOOLCHAIN_PATH="$PY_BIN:$LLVM_PREFIX/bin:$LLD_PREFIX/bin${EXTRA_BINS}:$(brew --prefix)/bin"
             printf 'export PY=%q\n' "$PY" > .toolchain.env
             printf 'export TOOLCHAIN_PATH=%q\n' "$TOOLCHAIN_PATH" >> .toolchain.env
             export PATH="$TOOLCHAIN_PATH:$PATH"
