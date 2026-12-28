@@ -316,7 +316,7 @@ jobs:
               echo "===== official ios27_migration.py prelink (strict) ====="
               "$PY" "$MIG" prelink || {
                 echo "===== OFFICIAL PRELINK FAILED: unresolved targets ====="
-                "$PY" - "$OUT" <<'PY_MISSING'
+                "$PY" -c '
             import json, sys
             from pathlib import Path
             out = Path(sys.argv[1])
@@ -335,7 +335,7 @@ jobs:
                 print("record status:", d.get("status"))
                 print("record summary:", json.dumps(d.get("summary"), indent=2))
                 print("record log_tail:", (d.get("log_tail") or "")[-4000:])
-            PY_MISSING
+            ' "$OUT"
                 echo "===== OFFICIAL PRELINK FAILED: tail of logs ====="
                 for logfile in "$OUT"/logs/*.log; do
                   [ -f "$logfile" ] || continue
