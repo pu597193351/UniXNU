@@ -152,7 +152,7 @@ jobs:
 
       - restore_cache:
           keys:
-            - v9-official-24b119-{{ checksum ".kernel-fingerprint" }}
+            - v10-official-24b119-{{ checksum ".kernel-fingerprint" }}
 
       - run:
           name: Restore pinned marble firmware and build official wifi objects
@@ -188,18 +188,20 @@ jobs:
                 print("firmware OK:", name, actual, "<-", path)
             ' "$FW" "$PWD/inputs/firmware/marble" "$PWD"
 
-            # Official build_ios18_arm64e.py::build_board() recipe for the
-            # prebuilt ath11k/cfg80211/mac80211 object set consumed by
-            # scripts/build_ios27_drivers.py (FAMILY_PREBUILT / WIFI_OBJECTS).
+            # Official ios27_migration.py::prepare() stages the iOS27 Ath12kWifi
+            # module (which defines the _nw_wifi_* entry points consumed by
+            # MarbleWifiNet); build_marble_wifi.py then produces the object set
+            # consumed by build_ios27_drivers.py (FAMILY_PREBUILT / WIFI_OBJECTS).
             if [ ! -f "$OUT/wifi/objects/build-report.json" ]; then
-              echo "===== official build_marble_wifi.py: staging Ath12kWifi ====="
+              echo "===== official build_marble_wifi.py: staging ios27 Ath12kWifi ====="
             "$PY" -c '
             import sys
             from pathlib import Path
             device = Path("work/UniXNU-marble").resolve()
             sys.path.insert(0, str(device / "scripts"))
-            from marble_sources import stage_ios18
-            wifi_module = stage_ios18("Ath12kWifi", Path("outputs/UniXNU_marble/ios27_24B119/wifi/Ath12kWifi"))
+            from marble_sources import copy_sources
+            wifi_module = copy_sources(device / "ios27/sources/Ath12kWifi",
+                                       Path("outputs/UniXNU_marble/ios27_24B119/wifi/Ath12kWifi"))
             print("staged:", wifi_module)
             '
             # FreeBSD releng/15.1 has moved since the official source-lock.json
@@ -321,7 +323,7 @@ jobs:
             ls -lh "$OUT/kernel.native.macho" "$OUT/kernel.fileset.macho" "$OUT/kernel.fileset.json"
 
       - save_cache:
-          key: v9-official-24b119-{{ checksum ".kernel-fingerprint" }}
+          key: v10-official-24b119-{{ checksum ".kernel-fingerprint" }}
           paths:
             - outputs/UniXNU_marble/ios27_24B119
             - work/UniXNU/.cache/firmware/marble
