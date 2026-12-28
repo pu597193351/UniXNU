@@ -202,6 +202,36 @@ jobs:
             wifi_module = stage_ios18("Ath12kWifi", Path("outputs/UniXNU_marble/ios27_24B119/wifi/Ath12kWifi"))
             print("staged:", wifi_module)
             '
+            # FreeBSD releng/15.1 has moved since the official source-lock.json
+            # was written. Pin the checkout to the exact locked commit first;
+            # the unmodified official fetch-sources.py then verifies it normally.
+            "$PY" -c '
+            import json, subprocess, sys
+            from pathlib import Path
+            module = Path(sys.argv[1])
+            lock = json.loads((module / "tools/source-lock.json").read_text())
+            src = lock["freebsd"]
+            dep = module / "deps" / "freebsd"
+            expected = src["commit"]
+            head = ""
+            if (dep / ".git").exists():
+                head = subprocess.run(["git", "-C", str(dep), "rev-parse", "HEAD"],
+                                      capture_output=True, text=True).stdout.strip()
+            if head != expected:
+                if not dep.exists():
+                    subprocess.run(["git", "init", "-q", str(dep)], check=True)
+                    subprocess.run(["git", "-C", str(dep), "remote", "add", "origin", src["url"]], check=True)
+                subprocess.run(["git", "-C", str(dep), "fetch", "-q", "--depth", "1",
+                                "--filter=blob:none", "origin", expected], check=True)
+                subprocess.run(["git", "-C", str(dep), "sparse-checkout", "init", "--no-cone"], check=True)
+                subprocess.run(["git", "-C", str(dep), "sparse-checkout", "set", "--no-cone",
+                                *src["paths"]], check=True)
+                subprocess.run(["git", "-C", str(dep), "checkout", "-q", "--detach", "FETCH_HEAD"], check=True)
+            actual = subprocess.run(["git", "-C", str(dep), "rev-parse", "HEAD"],
+                                    capture_output=True, text=True, check=True).stdout.strip()
+            assert actual == expected, (actual, expected)
+            print("official locked freebsd source OK:", actual)
+            ' "$OUT/wifi/Ath12kWifi"
               echo "===== official build_marble_wifi.py: compiling wifi objects ====="
               "$PY" work/UniXNU-marble/scripts/build_marble_wifi.py \
                 "$OUT/wifi/Ath12kWifi" "$OUT/wifi/objects" 2>&1 | tail -n 40
